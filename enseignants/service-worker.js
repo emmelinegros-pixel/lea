@@ -1,7 +1,7 @@
 /* Application « Espace enseignants LEA » : garde la page en mémoire pour une consultation hors connexion.
    Réseau d'abord, pour que l'équipe voie toujours la dernière version quand elle est connectée ;
    mémoire ensuite, quand il n'y a pas de réseau. Changer VERSION à chaque mise à jour importante. */
-const VERSION = 'ens-lea-2026-11-25-1';
+const VERSION = 'ens-lea-2026-11-28-documents';
 const FICHIERS = [
   './',
   './index.html',
