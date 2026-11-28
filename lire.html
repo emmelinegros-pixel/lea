@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15202E">
+<title>Document — Licence LEA</title>
+<!-- Lecteur de PDF intégré à l'application : sur iPhone, un PDF ouvert directement dans l'application
+     installée remplace l'application et n'offre aucun bouton retour. Ici, le PDF s'affiche sous une barre
+     « Retour » qui ramène toujours l'étudiant à la rubrique qu'il avait ouverte. -->
+<style>
+:root{--ink:#15202E; --ground:#F6F7F9; --line:#D9DEE5; --muted:#5B6675;}
+*{box-sizing:border-box;}
+html,body{margin:0; background:#E9ECF0; color:var(--ink); font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;}
+.barre{position:fixed; top:0; left:0; right:0; z-index:10; display:flex; align-items:center; gap:8px;
+  padding:calc(env(safe-area-inset-top) + 8px) 10px 8px; background:var(--ink); color:#fff;}
+.barre button, .barre a{font:inherit; font-size:15px; font-weight:600; color:#fff; background:rgba(255,255,255,.14);
+  border:0; border-radius:8px; padding:9px 12px; text-decoration:none; white-space:nowrap; cursor:pointer;}
+.barre .titre{flex:1; min-width:0; font-size:13px; opacity:.85; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+#pages{padding:calc(env(safe-area-inset-top) + 64px) 8px calc(env(safe-area-inset-bottom) + 24px); max-width:900px; margin:0 auto;}
+.page{position:relative; background:#fff; margin:0 auto 10px; box-shadow:0 1px 3px rgba(0,0,0,.18);}
+.page canvas{display:block; width:100%; height:100%;}
+.page .no{position:absolute; right:6px; bottom:4px; font-size:11px; color:var(--muted);}
+.etat{text-align:center; color:var(--muted); padding:40px 16px; font-size:15px; line-height:1.5;}
+.etat a{color:var(--ink); font-weight:600;}
+</style>
+</head>
+<body>
+<div class="barre">
+  <button type="button" id="retour">← Retour</button>
+  <span class="titre" id="titre"></span>
+  <button type="button" id="garder" hidden>Enregistrer</button>
+</div>
+<div id="pages"><p class="etat" id="etat">Ouverture du document…</p></div>
+
+<script>
+/* Le bouton Retour marche même si le reste échoue (document introuvable, ancien téléphone). */
+document.getElementById('retour').addEventListener('click', function () {
+  var depuisAppli = document.referrer && document.referrer.indexOf(location.origin) === 0;
+  if (depuisAppli && history.length > 1) { history.back(); } else { location.href = 'index.html'; }
+});
+</script>
+<script type="module">
+const PDFJS = location.pathname.includes('/enseignants/') ? '../pdfjs/' : './pdfjs/';
+const etat = document.getElementById('etat');
+const zone = document.getElementById('pages');
+const params = new URLSearchParams(location.search);
+const chemin = params.get('f') || '';
+const pageVoulue = Math.max(1, parseInt(params.get('p') || '1', 10) || 1);
+
+function echec(msg) {
+  etat.innerHTML = msg;
+}
+
+// Seuls les PDF du site lui-même sont acceptés.
+let url;
+try { url = new URL(chemin, location.href); } catch (e) { url = null; }
+if (!url || url.origin !== location.origin || !/\.pdf$/i.test(url.pathname)) {
+  echec('Document introuvable.');
+} else {
+  const nom = decodeURIComponent(url.pathname.split('/').pop());
+  document.getElementById('titre').textContent = nom;
+  document.title = nom;
+  ouvrir(url, nom).catch(() => {
+    echec('Le document n\'a pas pu s\'afficher. Vérifiez la connexion, puis appuyez sur « Retour ».');
+  });
+}
+
+async function ouvrir(url, nom) {
+  const pdfjs = await import(PDFJS + 'pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+  const rep = await fetch(url.href);
+  if (!rep.ok) throw new Error('HTTP ' + rep.status);
+  const octets = await rep.arrayBuffer();
+  const fichier = new File([octets], nom, { type: 'application/pdf' });
+  preparerEnregistrer(fichier);
+
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(octets.slice(0)),
+    standardFontDataUrl: new URL(PDFJS + 'standard_fonts/', location.href).href,
+    isEvalSupported: false
+  }).promise;
+  etat.remove();
+
+  // Une case par page, à la bonne proportion ; le dessin se fait seulement près de l'écran,
+  // et les pages éloignées sont effacées pour ne pas saturer la mémoire du téléphone.
+  const p1 = await doc.getPage(1);
+  const vp1 = p1.getViewport({ scale: 1 });
+  const cases = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const d = document.createElement('div');
+    d.className = 'page';
+    d.dataset.n = i;
+    d.style.aspectRatio = vp1.width + ' / ' + vp1.height;
+    d.innerHTML = '<span class="no">' + i + ' / ' + doc.numPages + '</span>';
+    zone.appendChild(d);
+    cases.push(d);
+  }
+
+  const dessinees = new Map();
+  async function dessiner(d) {
+    const n = +d.dataset.n;
+    if (dessinees.has(n)) return;
+    dessinees.set(n, null);
+    const page = await doc.getPage(n);
+    const base = page.getViewport({ scale: 1 });
+    d.style.aspectRatio = base.width + ' / ' + base.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = (d.clientWidth * dpr) / base.width;
+    const vp = page.getViewport({ scale });
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    d.prepend(c);
+    const tache = page.render({ canvasContext: c.getContext('2d'), viewport: vp });
+    dessinees.set(n, { c, tache });
+    try { await tache.promise; } catch (e) { /* rendu annulé */ }
+  }
+  function effacer(d) {
+    const n = +d.dataset.n, x = dessinees.get(n);
+    if (!x) return;
+    try { x.tache.cancel(); } catch (e) {}
+    x.c.width = 0; x.c.height = 0; x.c.remove();
+    dessinees.delete(n);
+  }
+  const obs = new IntersectionObserver((entrees) => {
+    entrees.forEach((e) => { if (e.isIntersecting) dessiner(e.target); else effacer(e.target); });
+  }, { rootMargin: '150% 0px' });
+  cases.forEach((d) => obs.observe(d));
+
+  if (pageVoulue > 1 && pageVoulue <= doc.numPages) {
+    requestAnimationFrame(() => {
+      const cible = cases[pageVoulue - 1];
+      window.scrollTo(0, cible.getBoundingClientRect().top + window.pageYOffset - 70);
+    });
+  }
+}
+
+function preparerEnregistrer(fichier) {
+  const b = document.getElementById('garder');
+  if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    b.hidden = false;
+    b.addEventListener('click', () => { navigator.share({ files: [fichier] }).catch(() => {}); });
+  } else if (!(window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true)) {
+    const a = document.createElement('a');
+    a.textContent = 'Télécharger';
+    a.href = URL.createObjectURL(fichier);
+    a.download = fichier.name;
+    b.replaceWith(a);
+  }
+}
+</script>
+</body>
+</html>

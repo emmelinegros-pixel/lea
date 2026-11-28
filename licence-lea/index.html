@@ -3537,19 +3537,92 @@ window.COMP_MARCHE = {"c1": {"missions": ["Adapter son discours oral ou écrit (
 })();
 </script>
 <script>
-/* Documents (PDF, Word, Excel) : toujours dans une fenêtre à part. Dans l'application installée,
-   un document ouvert sur place remplace l'application et l'étudiant ne peut plus revenir aux rubriques. */
+/* Documents (PDF, Word, Excel) : l'étudiant ne doit jamais rester bloqué hors de l'application.
+   Dans le navigateur : le document s'ouvre dans un nouvel onglet.
+   Dans l'application installée : un PDF s'ouvre dans le lecteur lire.html, sous une barre « ← Retour » ;
+   sur iPhone, un fichier Word ou Excel s'ouvre dans le menu de partage (Enregistrer dans Fichiers, ouvrir dans Word).
+   Au retour, la page rouvre les encarts et revient à l'endroit où l'étudiant était. */
 (function () {
   var DOC = /\.(pdf|docx?|xlsx?|pptx?)(#.*)?$/i;
-  function aPart(a) {
+  var APPLI = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  var IOS = window.navigator.standalone === true || /iphone|ipad|ipod/i.test(navigator.userAgent);
+  var CLE = 'lea-retour-document';
+
+  function lienDocument(a) {
     var h = a.getAttribute('href') || '';
-    if (DOC.test(h)) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
+    if (!DOC.test(h)) { return null; }
+    var u; try { u = new URL(h, location.href); } catch (e) { return null; }
+    if (u.origin !== location.origin) { return null; }
+    return u;
   }
-  document.querySelectorAll('a[href]').forEach(aPart);
+  function marquer(a) {
+    if (lienDocument(a)) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
+  }
+  document.querySelectorAll('a[href]').forEach(marquer);
+
+  function memoriser() {
+    try {
+      var ouverts = [];
+      document.querySelectorAll('details').forEach(function (d, i) { if (d.open) { ouverts.push(i); } });
+      sessionStorage.setItem(CLE, JSON.stringify({ url: location.href, y: window.pageYOffset, ouverts: ouverts }));
+    } catch (e) {}
+  }
+
+  function feuilleFichier(u) {
+    var nom = decodeURIComponent(u.pathname.split('/').pop());
+    var f = document.createElement('div');
+    f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
+    f.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(21,32,46,.55);display:flex;align-items:flex-end;justify-content:center;';
+    f.innerHTML = '<div style="background:#fff;color:#15202E;width:100%;max-width:520px;border-radius:14px 14px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 18px);font:15px/1.45 -apple-system,BlinkMacSystemFont,sans-serif">'
+      + '<p style="margin:0 0 4px;font-weight:700"></p><p class="msg" style="margin:0 0 14px;color:#5B6675">Préparation du fichier…</p>'
+      + '<button type="button" class="ok" disabled style="display:block;width:100%;font:inherit;font-weight:700;padding:12px;border:0;border-radius:10px;background:#15202E;color:#fff;margin-bottom:8px">Enregistrer ou ouvrir</button>'
+      + '<button type="button" class="non" style="display:block;width:100%;font:inherit;padding:12px;border:1px solid #D9DEE5;border-radius:10px;background:#fff;color:#15202E">Fermer</button></div>';
+    f.querySelector('p').textContent = nom;
+    document.body.appendChild(f);
+    var msg = f.querySelector('.msg'), ok = f.querySelector('.ok'), fichier = null;
+    function fermer() { f.remove(); }
+    f.querySelector('.non').addEventListener('click', fermer);
+    f.addEventListener('click', function (e) { if (e.target === f) { fermer(); } });
+    fetch(u.href).then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.blob(); }).then(function (b) {
+      fichier = new File([b], nom, { type: b.type || 'application/octet-stream' });
+      if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+        msg.textContent = 'Choisissez « Enregistrer dans Fichiers » ou l\'application qui ouvrira le document.';
+        ok.disabled = false;
+      } else {
+        msg.textContent = 'Ce téléphone ne permet pas d\'enregistrer le fichier depuis l\'application. Ouvrez la page dans Safari pour le télécharger.';
+        ok.hidden = true;
+      }
+    }).catch(function () { msg.textContent = 'Le fichier n\'a pas pu être chargé. Vérifiez la connexion.'; ok.hidden = true; });
+    ok.addEventListener('click', function () { if (fichier) { navigator.share({ files: [fichier] }).then(fermer, function () {}); } });
+  }
+
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-    if (a) aPart(a);
+    if (!a) { return; }
+    var u = lienDocument(a);
+    if (!u) { return; }
+    marquer(a);
+    if (!APPLI || e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey) { return; }
+    if (/\.pdf$/i.test(u.pathname)) {
+      e.preventDefault();
+      var p = (/page=(\d+)/.exec(u.hash) || [])[1];
+      memoriser();
+      location.href = new URL('lire.html', location.href).pathname + '?f=' + encodeURIComponent(u.pathname) + (p ? '&p=' + p : '');
+    } else if (IOS) {
+      e.preventDefault();
+      feuilleFichier(u);
+    }
   }, true);
+
+  window.addEventListener('pageshow', function (e) {
+    var m; try { m = JSON.parse(sessionStorage.getItem(CLE) || 'null'); sessionStorage.removeItem(CLE); } catch (x) { m = null; }
+    if (!m || e.persisted || m.url !== location.href) { return; }
+    setTimeout(function () {
+      var tous = document.querySelectorAll('details');
+      m.ouverts.forEach(function (i) { if (tous[i]) { tous[i].open = true; } });
+      window.scrollTo(0, m.y);
+    }, 150);
+  });
 })();
 </script>
 </body>

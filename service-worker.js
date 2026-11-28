@@ -1,8 +1,11 @@
 /* Application « Licence LEA » : garde les pages en mémoire pour une consultation hors connexion.
    Réseau d'abord, pour que les étudiants voient toujours la dernière version quand ils sont connectés ;
    mémoire ensuite, quand il n'y a pas de réseau. Changer VERSION à chaque mise à jour importante. */
-const VERSION = 'faq-lea-2026-11-28-documents';
+const VERSION = 'faq-lea-2026-11-29-lecteur';
 const FICHIERS = [
+  './lire.html',
+  './pdfjs/pdf.min.mjs',
+  './pdfjs/pdf.worker.min.mjs',
   './index.html',
   './candidater-en-alternance.html',
   './chercher-sur-linkedin.html',
